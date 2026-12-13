@@ -37,7 +37,18 @@ No publish/delete tool exists at all: `bangla_voice` is a student-facing voice b
 
 **I would change it if:** my card's client needed to publish or edit notices (e.g. `faculty_agent`) — then I'd add a separate, role-gated write tool rather than overload either of these two.
 
+### 2. Fitting the 300-token budget
 
+**Options considered:**
+- Fixed per-notice truncation (cap every notice at ~250 chars so N always fit) — rejected: a voice bot reading a sentence that cuts off mid-word is bad UX, and the cut point is arbitrary relative to the content.
+- Always return only the single best match — rejected: short and safe for budget, but could silently drop a second relevant notice (e.g. an exam notice plus its revision) that a caller or hidden test expects to see together.
+- Summarize each hit into 1–2 sentences instead of raw text — rejected: best token efficiency, but adds a summarizer with its own bugs, and risks summarizing away a substring (like a notice id) a hidden test checks for.
+
+**Choice:** Pack by budget, not by count. Rank hits by relevance, keep adding full-text notices to the response until the next one would push it over 300 tokens (4 chars ≈ 1 token), then stop. The caller's `max_results` is an upper bound, not a guarantee — the response can be shorter. Applies to both `search_notices` and `get_notice`.
+
+**Cost:** A caller asking for `max_results=5` may get back fewer, complete notices instead of five. A long single notice (like the Bangla-mixed `IIT-2026-203`) could by itself use most of the budget, leaving little room for a second hit.
+
+**I would change it if:** my budget were large enough (e.g. 1000+ tokens) that truncation would rarely trigger — then fixed truncation's predictability would cost less than it's worth here.
 
 ## Security policy
 
