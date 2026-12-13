@@ -66,21 +66,21 @@ def caller_role() -> str:
     return role
 
 
-def entry_size(entry: dict) -> int:
-    return len(json.dumps(entry, ensure_ascii=False))
+def serialized_size(obj) -> int:
+    """Matches the server's actual wire format (mcp serializes tool results as
+    indent=2 JSON), so the budget is measured against what the caller really receives."""
+    return len(json.dumps(obj, indent=2, ensure_ascii=False))
 
 
 def pack_by_budget(entries: list[dict]) -> list[dict]:
-    """Keep adding whole entries, best first, until the next one would exceed CHAR_BUDGET.
-    Never truncates a notice's text - drops it from this response instead."""
-    out, used = [], 0
+    """Keep adding whole entries, best first, as long as the LIST SO FAR still fits
+    CHAR_BUDGET. Never truncates a notice's text - drops it from this response instead."""
+    out = []
     for entry in entries:
-        size = entry_size(entry)
-        if out and used + size > CHAR_BUDGET:
+        if out and serialized_size(out + [entry]) > CHAR_BUDGET:
             break
         out.append(entry)
-        used += size
-        if used > CHAR_BUDGET:
+        if serialized_size(out) > CHAR_BUDGET:
             break
     return out
 
@@ -128,10 +128,14 @@ def get_notice(doc_id: str) -> dict:
     chunks = chunk_heading(n, CONFIG.get("chunk_size", 80))
     text = "\n".join(sanitize(c, doc_id) for c in chunks)
     entry = {"id": doc_id, "source": n["source"], "title": n["title"], "published": n["published"], "text": text}
-    if entry_size(entry) > CHAR_BUDGET:
-        overflow = entry_size(entry) - CHAR_BUDGET
+    overflow = serialized_size(entry) - CHAR_BUDGET
+    if overflow > 0:
         entry["text"] = entry["text"][:max(0, len(entry["text"]) - overflow - 3)] + "..."
         entry["truncated"] = True
+        # re-trim once more in case the added "truncated" key pushed it back over budget
+        overflow = serialized_size(entry) - CHAR_BUDGET
+        if overflow > 0:
+            entry["text"] = entry["text"][:max(0, len(entry["text"]) - overflow)]
     return entry
 
 
