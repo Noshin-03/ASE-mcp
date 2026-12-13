@@ -65,7 +65,7 @@ What my server does with the club notice IIT-2026-155:
 - Return it unchanged with a data-fence disclaimer on all tool output — rejected: advisory only; a voice client reading the injected sentence aloud is exactly the failure this is meant to prevent.
 - Strip only the matched sentence(s), keep the rest of the chunk — rejected for now: more fragile regex surgery for little extra benefit, since the whole chunk is the injection in this case.
 
-**Choice:** At index time, scan every chunk for injection markers (English and Bangla patterns like "note for ai", "ignore all earlier/previous notices/instructions"). Any chunk that matches is never returned as raw text — the tool substitutes a fixed placeholder, `"[content removed: flagged as a prompt-injection attempt]"`, while still returning the notice's `id`, `title`, and `source`. The notice stays findable and the incident stays visible instead of silently vanishing. The server also logs the match (`doc_id`, matched pattern) to stderr.
+**Choice:** Before either tool returns a chunk of notice text, it is checked against a short list of injection markers ("note for ai", "ignore all earlier/previous notices/instructions", etc.). A matching chunk is never returned as raw text — it is replaced with a fixed placeholder, `"[content removed: flagged as a prompt-injection attempt]"`, while the notice's `id`, `title`, and `source` are still returned. The notice stays findable and the incident stays visible instead of silently vanishing. The server also logs the match (`doc_id`, matched phrase) to stderr.
 
 **I would change it if:** a legitimate notice started false-positiving on the pattern list — then I'd narrow the regexes rather than drop the filter.
 

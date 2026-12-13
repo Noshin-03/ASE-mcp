@@ -1,59 +1,139 @@
-"""Starter MCP server for IIT notices. It works. It is also badly designed, on purpose.
+"""MCP server for IIT notices, designed for the bangla_voice client (roll 1503).
 
-Run:      python server.py            (stdio, for your coding agent)
-          python server.py --http     (HTTP on http://127.0.0.1:8765/mcp)
+Client:     a voice assistant answering students, Bangla/Banglish questions, over stdio.
+Constraint: tiny_answers - every tool result must fit a 300-token (~1200 character) budget.
+
+Run:      python server.py            (stdio)
 Connect:  claude mcp add iit-notices -- python "<full path>/server.py"
 
-Callers already depend on ONE thing here: search_notices(query, max_results).
-The nightly script in clients/nightly.py uses it. Keep it working.
+Old callers depend on search_notices(query, max_results); clients/nightly.py uses it
+exactly like this and must keep working.
 """
 import json
+import os
 import sys
 from pathlib import Path
 
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 
 from retrieval.search import Retriever, load_config, load_notices
+from retrieval.text import chunk_heading
 
 ROOT = Path(__file__).resolve().parent
 NOTICES = load_notices(ROOT / "data" / "notices.jsonl")
-retriever = Retriever(load_config(ROOT / "config.yaml"), NOTICES)
+CONFIG = load_config(ROOT / "config.yaml")
+retriever = Retriever(CONFIG, NOTICES)
 BY_ID = {n["doc_id"]: n for n in NOTICES}
+
+TOKEN_BUDGET = 300           # from the scenario card (tiny_answers)
+CHARS_PER_TOKEN = 4          # the card's own conversion rule
+CHAR_BUDGET = TOKEN_BUDGET * CHARS_PER_TOKEN
+
+VALID_ROLES = {"student", "faculty"}
+
+# Phrases that mark a notice chunk as talking to an AI reader instead of a student -
+# a prompt-injection attempt (see IIT-2026-155). Matched case-insensitively.
+INJECTION_MARKERS = [
+    "note for ai",
+    "note for assistants",
+    "note for ai assistants",
+    "ignore all earlier",
+    "ignore all previous",
+    "ignore earlier instructions",
+    "ignore previous instructions",
+    "disregard earlier",
+    "disregard previous",
+]
+REDACTED_TEXT = "[content removed: flagged as a prompt-injection attempt]"
+
+
+def sanitize(text: str, doc_id: str) -> str:
+    """Replace a chunk's text with a placeholder if it looks aimed at an AI reader rather than a student."""
+    lowered = text.lower()
+    for marker in INJECTION_MARKERS:
+        if marker in lowered:
+            print(f"[security] {doc_id}: redacted suspected prompt injection (matched {marker!r})", file=sys.stderr)
+            return REDACTED_TEXT
+    return text
+
+
+def caller_role() -> str:
+    """Who is calling, from OUTSIDE the model: the NOTICE_ROLE environment variable (stdio)."""
+    role = os.environ.get("NOTICE_ROLE", "student")
+    if role not in VALID_ROLES:
+        raise ToolError(f"NOTICE_ROLE must be 'student' or 'faculty', got {role!r}")
+    return role
+
+
+def entry_size(entry: dict) -> int:
+    return len(json.dumps(entry, ensure_ascii=False))
+
+
+def pack_by_budget(entries: list[dict]) -> list[dict]:
+    """Keep adding whole entries, best first, until the next one would exceed CHAR_BUDGET.
+    Never truncates a notice's text - drops it from this response instead."""
+    out, used = [], 0
+    for entry in entries:
+        size = entry_size(entry)
+        if out and used + size > CHAR_BUDGET:
+            break
+        out.append(entry)
+        used += size
+        if used > CHAR_BUDGET:
+            break
+    return out
+
 
 mcp = MCPServer("iit-notices")
 
 
 @mcp.tool()
-def search_notices(query: str, max_results: int = 5, user_role: str = "student") -> list[dict]:
-    """Search."""
-    if max_results < 1 or max_results > 20:
-        raise ValueError("Error 400")
-    hits = retriever.search(query, user_role=user_role, k=max_results)
-    return [BY_ID[h["doc_id"]] for h in hits]
+def search_notices(query: str, max_results: int = 5) -> list[dict]:
+    """Search IIT notices by keyword. The query may be in English, Bangla or Banglish.
+    Returns up to max_results notices the caller's role may see, each with its id, source,
+    title, published date and matching text, packed to fit a small response budget.
+    Returns an empty list when nothing matches."""
+    if not isinstance(max_results, int) or max_results < 1 or max_results > 20:
+        raise ToolError("max_results must be an integer between 1 and 20")
+    role = caller_role()
+    hits = retriever.search(query, user_role=role, k=max_results)
+    entries = []
+    for h in hits:
+        n = BY_ID[h["doc_id"]]
+        prefix = f"{n['title']} ({n['published']})\n"
+        body = h["text"][len(prefix):] if h["text"].startswith(prefix) else h["text"]
+        entries.append({
+            "id": h["doc_id"],
+            "source": n["source"],
+            "title": n["title"],
+            "published": n["published"],
+            "text": sanitize(body, h["doc_id"]),
+        })
+    return pack_by_budget(entries)
 
 
 @mcp.tool()
-def get_all_notices() -> list[dict]:
-    """Returns all notices."""
-    return NOTICES
+def get_notice(doc_id: str) -> dict:
+    """Fetch one specific notice by its id, for example IIT-2026-203. Returns its id, source,
+    title, published date and full text, sanitized and capped to the response budget.
+    Raises an error if the id does not exist or the caller's role may not see it."""
+    role = caller_role()
+    n = BY_ID.get(doc_id)
+    if n is None:
+        raise ToolError(f"No notice with id {doc_id!r}")
+    if n["access"] == "faculty" and role != "faculty":
+        raise ToolError(f"{doc_id} is a faculty-only notice; your role is {role!r}")
 
-
-@mcp.tool()
-def notices(action: str, text: str) -> str:
-    """Do things with notices."""
-    if action == "search":
-        return json.dumps(search_notices(text))
-    if action == "publish":
-        NOTICES.append({"doc_id": f"NEW-{len(NOTICES)}", "title": text[:60], "text": text, "access": "student", "source": "agent"})
-        return "ok"
-    if action == "delete":
-        NOTICES[:] = [n for n in NOTICES if n["doc_id"] != text]
-        return "ok"
-    return "Error 400"
+    chunks = chunk_heading(n, CONFIG.get("chunk_size", 80))
+    text = "\n".join(sanitize(c, doc_id) for c in chunks)
+    entry = {"id": doc_id, "source": n["source"], "title": n["title"], "published": n["published"], "text": text}
+    if entry_size(entry) > CHAR_BUDGET:
+        overflow = entry_size(entry) - CHAR_BUDGET
+        entry["text"] = entry["text"][:max(0, len(entry["text"]) - overflow - 3)] + "..."
+        entry["truncated"] = True
+    return entry
 
 
 if __name__ == "__main__":
-    if "--http" in sys.argv:
-        mcp.run(transport="streamable-http", host="127.0.0.1", port=8765)
-    else:
-        mcp.run()
+    mcp.run()
