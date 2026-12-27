@@ -84,6 +84,10 @@ def pack_by_budget(entries: list[dict]) -> list[dict]:
     if serialized_size([best]) > CHAR_BUDGET:
         overflow = serialized_size([best]) - CHAR_BUDGET
         best = {**best, "text": best["text"][:max(0, len(best["text"]) - overflow - 3)] + "...", "truncated": True}
+        # adding "truncated" itself grows the payload, so re-measure and trim once more
+        overflow = serialized_size([best]) - CHAR_BUDGET
+        if overflow > 0:
+            best["text"] = best["text"][:max(0, len(best["text"]) - overflow)]
         return [best]
     out = [best]
     for entry in entries[1:]:

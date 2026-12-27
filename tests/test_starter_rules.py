@@ -8,6 +8,8 @@ from pathlib import Path
 from mcp import Client, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
+import server as server_module
+
 SERVER = Path(__file__).resolve().parent.parent / "server.py"
 
 
@@ -33,3 +35,11 @@ def test_old_caller_still_works():
 def test_student_never_sees_faculty_notices():
     r = call("search_notices", {"query": "question paper submission deadline", "max_results": 10})
     assert "IIT-2026-140" not in ids(r)
+
+
+def test_pack_by_budget_never_exceeds_budget_even_for_one_oversized_hit():
+    oversized = {"id": "X", "source": "s", "title": "t" * 50, "published": "2026-01-01", "text": "a" * 1500}
+    out = server_module.pack_by_budget([oversized])
+    assert len(out) == 1
+    assert out[0]["truncated"] is True
+    assert server_module.serialized_size(out) <= server_module.CHAR_BUDGET
