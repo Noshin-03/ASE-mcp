@@ -46,7 +46,7 @@ No publish/delete tool exists at all: `bangla_voice` is a student-facing voice b
 
 **Choice:** Pack by budget, not by count. Rank hits by relevance, keep adding full-text notices to the response until the next one would push it over 300 tokens (4 chars ≈ 1 token), then stop. The caller's `max_results` is an upper bound, not a guarantee — the response can be shorter. Applies to both `search_notices` and `get_notice`.
 
-**Cost:** A caller asking for `max_results=5` may get back fewer, complete notices instead of five. A long single notice (like the Bangla-mixed `IIT-2026-203`) could by itself use most of the budget, leaving little room for a second hit.
+**Cost:** A caller asking for `max_results=5` may get back fewer, complete notices instead of five. A long single notice (like the Bangla-mixed `IIT-2026-203`) could by itself use most of the budget, leaving little room for a second hit. If even the single best hit alone would exceed the budget, it is truncated (like `get_notice` does) instead of being dropped — an empty result would be worse than a truncated one.
 
 **I would change it if:** my budget were large enough (e.g. 1000+ tokens) that truncation would rarely trigger — then fixed truncation's predictability would cost less than it's worth here.
 
