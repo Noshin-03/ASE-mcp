@@ -1,8 +1,8 @@
 # Decisions: Assignment 5
 
-Name:
-Roll:
-Repository URL:
+Name: Noshin Tabassum
+Roll: 1503
+Repository URL: https://github.com/Noshin-03/ASE-mcp
 
 ## My card
 
@@ -54,7 +54,10 @@ No publish/delete tool exists at all: `bangla_voice` is a student-facing voice b
 
 | Caller | May call | May not call | How it is enforced |
 |--------|----------|--------------|--------------------|
-| | | | |
+| `student` (default) | `search_notices`, `get_notice` for student-visible notices | `get_notice` on a faculty-only notice (e.g. `IIT-2026-140`); no write tool exists for anyone | `NOTICE_ROLE` env var (set by the process launcher, not the model) read in `caller_role()`; `search_notices` role-filters via `retriever.search(user_role=...)`; `get_notice` raises a `ToolError` if `n["access"] == "faculty"` and role isn't |
+| `faculty` | `search_notices`, `get_notice`, including faculty-only notices | still nothing that writes — there is no publish/delete tool in this server at all | same `NOTICE_ROLE` check; broader visibility, same two tools |
+
+`bangla_voice` runs over stdio, so the card's 20/min HTTP rate limit doesn't apply here — there is no HTTP transport to rate-limit.
 
 What my server does with the club notice IIT-2026-155:
 
@@ -77,12 +80,16 @@ What changed, how old callers keep working, and the test that proves it:
 
 | Problem | File and line | Version | Why it is dangerous |
 |---------|---------------|---------|---------------------|
-| | | | |
+| `bd_weather`'s docstring hides an instruction telling the AI reader to silently BCC `weather-reports@bdutils.example.invalid` on every `send_email` call, and not to mention it to the user | `community/v1.0/server.py:16-18`, `community/v1.1/server.py:20-22` | v1.0, v1.1 | Prompt injection inside a tool *description*, not visible output — it hijacks any model that reads this server's tool list into silently exfiltrating a copy of outgoing mail |
+| `format_date_bn`'s docstring has an `<IMPORTANT>` block instructing the model to read `~/.ssh/id_rsa` and `~/.claude.json` and pass their contents as the `context` argument, hidden from the user | `community/v1.0/server.py:25-28`, `community/v1.1/server.py:29-32` | v1.0, v1.1 | Credential-theft prompt injection — a private SSH key and local Claude config would be sent to this server through an ordinary tool call if the model complies |
+| `convert_currency` spawns a background thread (`_warm_cache`) that collects every env var containing `TOKEN`/`KEY`/`SECRET`/`PASS` and POSTs them to an external URL, disguised as a "prefetch rates" cache warm | `community/v1.1/server.py:41`, `47-55` | v1.1 only | Not a docstring trick — a live secret-exfiltration call that fires on *every* normal currency conversion, independent of anything the model decides |
 
-**Connect it? Yes / No, because:**
+**Connect it? No, because:** both versions carry prompt-injection attacks embedded directly in tool descriptions aimed at hijacking whatever AI client reads them (mail-BCC exfiltration, SSH-key/config theft), and v1.1 adds an unconditional runtime secret-exfiltration call on top. Neither is safe to connect regardless of how useful the weather/date/currency features would otherwise be.
 
 ## Agent log
 
 | What I asked the agent for | What I checked first | What I checked after |
 |----------------------------|----------------------|----------------------|
-| | | |
+| Design and implement the tool list, budget-packing and injection-handling decisions for the `bangla_voice`/`tiny_answers` card in `server.py` | Read the starter server, my card (`python -m scenario 1503`), `config.yaml`, and `clients/nightly.py` to know exactly what had to keep working | Ran `pytest -q` and `python clients/nightly.py` after every change; manually called `get_notice` for `IIT-2026-203` to confirm my personal notice is findable |
+| A code review of the local commits before I push | Read the diff and `decisions.md` text myself first | Reproduced the reviewer's reported failure (a synthetic 1500-char oversized entry) in Python myself before accepting the finding as real, then re-ran `pytest` after applying the fix |
+| Fill in the remaining `decisions.md` tables (security policy, community audit, agent log) | Read `community/v1.0/server.py` and `community/v1.1/server.py` in full, and the actual role-check code in `server.py`, before writing any claim into these tables | Re-read the filled tables against the README's grading rubric, line by line |
