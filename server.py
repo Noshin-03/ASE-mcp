@@ -74,14 +74,22 @@ def serialized_size(obj) -> int:
 
 def pack_by_budget(entries: list[dict]) -> list[dict]:
     """Keep adding whole entries, best first, as long as the LIST SO FAR still fits
-    CHAR_BUDGET. Never truncates a notice's text - drops it from this response instead."""
-    out = []
-    for entry in entries:
-        if out and serialized_size(out + [entry]) > CHAR_BUDGET:
+    CHAR_BUDGET. Never truncates a notice's text to make room for another - drops it
+    from this response instead. The one exception: the best hit alone is still bigger
+    than CHAR_BUDGET, in which case it is truncated (like get_notice does) so a result
+    is still returned and the hard budget is never exceeded."""
+    if not entries:
+        return []
+    best = entries[0]
+    if serialized_size([best]) > CHAR_BUDGET:
+        overflow = serialized_size([best]) - CHAR_BUDGET
+        best = {**best, "text": best["text"][:max(0, len(best["text"]) - overflow - 3)] + "...", "truncated": True}
+        return [best]
+    out = [best]
+    for entry in entries[1:]:
+        if serialized_size(out + [entry]) > CHAR_BUDGET:
             break
         out.append(entry)
-        if serialized_size(out) > CHAR_BUDGET:
-            break
     return out
 
 
